@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="mn">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tetris</title>
+<style>
+  body {
+  margin: 0;
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: black;
+  color: white;
+  font-family: system-ui, sans-serif;
+}
+
+.wrap {
+  display: flex;
+  gap: 20px;
+  padding: 16px;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+canvas {
+  background: #0b1020;
+  border: 3px solid gray;
+  border-radius: 6px;
+}
+
+.side {
+  width: 150px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.box {
+  background: #1f2937;
+  border-radius: 8px;
+  padding: 10px;
+  text-align: center;
+}
+
+.box b {
+  display: block;
+  font-size: 22px;
+  margin-top: 4px;
+}
+
+button {
+  background: dodgerblue;
+  color: white;
+  border: 0;
+  border-radius: 6px;
+  padding: 10px;
+  font-size: 15px;
+  cursor: pointer;
+}
+
+button:hover {
+  background: royalblue;
+}
+
+small {
+  color: silver;
+  line-height: 1.6;
+}
+
+.pad {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.pad button {
+  padding: 12px 0;
+  background: dimgray;
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <canvas id="game" width="300" height="600"></canvas>
+  <div class="side">
+    <div class="box">Оноо<b id="score">0</b></div>
+    <div class="box">Түвшин<b id="level">1</b></div>
+    <div class="box">Мөр<b id="lines">0</b></div>
+    <div class="box">Дараагийн<canvas id="next" width="100" height="80" style="border:0;background:none"></canvas></div>
+    <button id="start">Шинэ тоглоом</button>
+    <small>← → хөдлөх<br>↑ эргүүлэх<br>↓ хурдан буух<br>Зай (Space) шууд буулгах<br>P түр зогсоох</small>
+    <div class="pad">
+      <button data-k="left">←</button><button data-k="rot">⟳</button><button data-k="right">→</button>
+      <button data-k="down">↓</button><button data-k="drop">⤓</button><button data-k="pause">⏸</button>
+    </div>
+  </div>
+</div>
+<script>
+// Самбарын хэмжээ: 10 багана, 20 мөр, нэг нүд 30px
+const COLS=10, ROWS=20, S=30;
+const cv=document.getElementById('game'), ctx=cv.getContext('2d');
+const nv=document.getElementById('next'), nctx=nv.getContext('2d');
+
+// Хэсгүүдийн өнгө (нэрээр нь)
+const COLORS=[
+  null,      // 0 = хоосон нүд
+  'cyan',    // 1 = I хэлбэр (цэнхэр-ногоон)
+  'yellow',  // 2 = O хэлбэр (шар)
+  'purple',  // 3 = T хэлбэр (ягаан)
+  'green',   // 4 = S хэлбэр (ногоон)
+  'red',     // 5 = Z хэлбэр (улаан)
+  'blue',    // 6 = J хэлбэр (цэнхэр)
+  'orange'   // 7 = L хэлбэр (улбар шар)
+];
+
+// Хэсгүүдийн хэлбэр
+const SHAPES={
+  I:[[0,0,0,0],[1,1,1,1],[0,0,0,0],[0,0,0,0]],
+  O:[[2,2],[2,2]],
+  T:[[0,3,0],[3,3,3],[0,0,0]],
+  S:[[0,4,4],[4,4,0],[0,0,0]],
+  Z:[[5,5,0],[0,5,5],[0,0,0]],
+  J:[[6,0,0],[6,6,6],[0,0,0]],
+  L:[[0,0,7],[7,7,7],[0,0,0]]
+};
+const KEYS=Object.keys(SHAPES);
+let board,piece,nextPiece,score,lines,level,dropTime,last,over,paused,raf;
+
+const newBoard=()=>Array.from({length:ROWS},()=>Array(COLS).fill(0));
+const rand=()=>{const m=SHAPES[KEYS[Math.random()*KEYS.length|0]].map(r=>[...r]);return m};
+
+// Шинэ хэсэг гаргах
+const spawn=()=>{
+  piece={m:nextPiece||rand(),x:0,y:0};
+  piece.x=(COLS-piece.m.length)/2|0;
+  nextPiece=rand();
+  drawNext();
+  if(collide(piece.m,piece.x,piece.y)) over=true;
+};
+
+// Мөргөлдөж байгаа эсэхийг шалгах
+function collide(m,px,py){
+  for(let y=0;y<m.length;y++)for(let x=0;x<m[y].length;x++){
+    if(!m[y][x]) continue;
+    const nx=px+x, ny=py+y;
+    if(nx<0||nx>=COLS||ny>=ROWS||(ny>=0&&board[ny][nx])) return true;
+  }
+  return false;
+}
+
+// Эргүүлэх
+function rotate(m){return m[0].map((_,i)=>m.map(r=>r[i]).reverse())}
+function tryRotate(){
+  const r=rotate(piece.m);
+  for(const k of [0,-1,1,-2,2]){
+    if(!collide(r,piece.x+k,piece.y)){piece.m=r;piece.x+=k;return}
+  }
+}
+
+// Зүүн/баруун хөдлөх
+function move(d){if(!collide(piece.m,piece.x+d,piece.y)) piece.x+=d}
+
+// Хэсгийг суулгаж, дүүрсэн мөрийг арилгах
+function lock(){
+  piece.m.forEach((row,y)=>row.forEach((v,x)=>{
+    if(v&&piece.y+y>=0) board[piece.y+y][piece.x+x]=v;
+  }));
+  let cleared=0;
+  for(let y=ROWS-1;y>=0;y--){
+    if(board[y].every(v=>v)){board.splice(y,1);board.unshift(Array(COLS).fill(0));cleared++;y++}
+  }
+  if(cleared){
+    score+=[0,100,300,500,800][cleared]*level;
+    lines+=cleared;
+    level=1+(lines/10|0);
+    dropTime=Math.max(100,800-(level-1)*70);
+  }
+  spawn(); updateUI();
+}
+
+// Нэг нүд доош буулгах
+function softDrop(){
+  if(!collide(piece.m,piece.x,piece.y+1)) piece.y++; else lock();
+}
+
+// Шууд хамгийн доош буулгах
+function hardDrop(){
+  let n=0;
+  while(!collide(piece.m,piece.x,piece.y+1)){piece.y++;n++}
+  score+=n*2; lock();
+}
+
+// Нэг нүд зурах
+function cell(c,x,y,color,size=S){
+  c.fillStyle=color; c.fillRect(x*size,y*size,size,size);
+  c.strokeStyle='rgba(0,0,0,.35)'; c.strokeRect(x*size+.5,y*size+.5,size-1,size-1);
+  c.fillStyle='rgba(255,255,255,.18)'; c.fillRect(x*size+2,y*size+2,size-4,4);
+}
+
+// Бүх зүйлийг зурах
+function draw(){
+  ctx.clearRect(0,0,cv.width,cv.height);
+  ctx.strokeStyle='#1a2236';
+  for(let x=1;x<COLS;x++){ctx.beginPath();ctx.moveTo(x*S,0);ctx.lineTo(x*S,cv.height);ctx.stroke()}
+  for(let y=1;y<ROWS;y++){ctx.beginPath();ctx.moveTo(0,y*S);ctx.lineTo(cv.width,y*S);ctx.stroke()}
+  board.forEach((r,y)=>r.forEach((v,x)=>v&&cell(ctx,x,y,COLORS[v])));
+  if(piece&&!over){
+    // Хаана буухыг харуулах сүүдэр
+    let gy=piece.y;
+    while(!collide(piece.m,piece.x,gy+1)) gy++;
+    ctx.globalAlpha=.25;
+    piece.m.forEach((r,y)=>r.forEach((v,x)=>v&&cell(ctx,piece.x+x,gy+y,COLORS[v])));
+    ctx.globalAlpha=1;
+    piece.m.forEach((r,y)=>r.forEach((v,x)=>v&&cell(ctx,piece.x+x,piece.y+y,COLORS[v])));
+  }
+  if(over||paused){
+    ctx.fillStyle='rgba(0,0,0,.65)'; ctx.fillRect(0,0,cv.width,cv.height);
+    ctx.fillStyle='white'; ctx.textAlign='center'; ctx.font='bold 28px system-ui';
+    ctx.fillText(over?'Тоглоом дууслаа':'Түр зогссон',cv.width/2,cv.height/2);
+    ctx.font='15px system-ui';
+    ctx.fillText(over?'"Шинэ тоглоом" дарна уу':'P дарж үргэлжлүүлнэ',cv.width/2,cv.height/2+30);
+  }
+}
+
+// Дараагийн хэсгийг жижиг талбарт зурах
+function drawNext(){
+  nctx.clearRect(0,0,nv.width,nv.height);
+  const m=nextPiece, s=20, ox=(nv.width-m[0].length*s)/2/s, oy=(nv.height-m.length*s)/2/s;
+  m.forEach((r,y)=>r.forEach((v,x)=>v&&cell(nctx,ox+x,oy+y,COLORS[v],s)));
+}
+
+// Оноо, түвшин, мөрийн тоог шинэчлэх
+function updateUI(){
+  document.getElementById('score').textContent=score;
+  document.getElementById('level').textContent=level;
+  document.getElementById('lines').textContent=lines;
+}
+
+// Тоглоомын гол давталт
+function loop(t=0){
+  if(!paused&&!over){
+    if(t-last>dropTime){softDrop();last=t}
+  }
+  draw();
+  raf=requestAnimationFrame(loop);
+}
+
+// Шинэ тоглоом эхлүүлэх
+function start(){
+  cancelAnimationFrame(raf);
+  board=newBoard(); score=0;lines=0;level=1;dropTime=800;last=0;over=false;paused=false;nextPiece=null;
+  spawn(); updateUI(); loop();
+}
+
+// Үйлдэл гүйцэтгэх
+function act(k){
+  if(!piece) return;
+  if(k==='pause'){if(!over) paused=!paused; return}
+  if(over||paused) return;
+  if(k==='left') move(-1);
+  else if(k==='right') move(1);
+  else if(k==='rot') tryRotate();
+  else if(k==='down'){softDrop();score+=1;updateUI()}
+  else if(k==='drop') hardDrop();
+}
+
+// Гар (keyboard) болон товчнуудыг холбох
+document.addEventListener('keydown',e=>{
+  const map={ArrowLeft:'left',ArrowRight:'right',ArrowUp:'rot',ArrowDown:'down',' ':'drop',p:'pause',P:'pause'};
+  if(map[e.key]){e.preventDefault();act(map[e.key])}
+});
+document.querySelectorAll('.pad button').forEach(b=>b.addEventListener('click',()=>act(b.dataset.k)));
+document.getElementById('start').addEventListener('click',start);
+
+start();
+</script>
+</body>
+</html>
